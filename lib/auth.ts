@@ -1,67 +1,73 @@
-import type { NextAuthOptions } from "next-auth"
-import CredentialsProvider from "next-auth/providers/credentials"
-import GoogleProvider from "next-auth/providers/google"
-import { compare } from "bcryptjs"
-import { connectToDatabase } from "@/lib/mongodb"
+import NextAuth from "next-auth";
+import type { NextAuthConfig } from "next-auth";
+import Credentials from "next-auth/providers/credentials";
+import { authenticate } from "@/lib/auth-utils";
 
-export const authOptions: NextAuthOptions = {
-  session: {
-    strategy: "jwt",
-  },
-  pages: {
-    signIn: "/auth/signin",
-    error: "/auth/error",
-  },
+// Define the auth configuration
+const authConfig: NextAuthConfig = {
   providers: [
-    GoogleProvider({
-      clientId: process.env.GOOGLE_CLIENT_ID || "",
-      clientSecret: process.env.GOOGLE_CLIENT_SECRET || "",
-    }),
-    CredentialsProvider({
+    Credentials({
       name: "Credentials",
       credentials: {
-        email: { label: "Email", type: "email" },
+        email: { label: "Email", type: "text" },
         password: { label: "Password", type: "password" },
       },
       async authorize(credentials) {
         if (!credentials?.email || !credentials?.password) {
-          return null
+          console.error("[Auth] Missing credentials");
+          return null;
         }
 
-        const { db } = await connectToDatabase()
-        const user = await db.collection("users").findOne({ email: credentials.email })
+        const identifier = (credentials.email as string).trim()
+        const password = credentials.password as string
 
-        if (!user || !user.password) {
-          return null
-        }
+        const result = await authenticate(identifier, password)
 
-        const isPasswordValid = await compare(credentials.password, user.password)
-
-        if (!isPasswordValid) {
+        if (!result.success || !result.user) {
+          console.error("[Auth] Credentials rejected");
           return null
         }
 
         return {
-          id: user._id.toString(),
-          name: user.name,
-          email: user.email,
-          image: user.image,
+          id: result.user.id,
+          name: result.user.name,
+          email: result.user.email,
+          isDemo: result.user.isDemo,
+          scenarioId: result.user.scenarioId,
         }
       },
     }),
   ],
+
+  pages: {
+    signIn: "/auth/signin",
+  },
+
+  session: {
+    strategy: "jwt" as const,
+  },
+
   callbacks: {
     async jwt({ token, user }) {
       if (user) {
-        token.id = user.id
+        token.id = user.id;
+        token.isDemo = user.isDemo ?? false;
+        token.scenarioId = user.scenarioId;
       }
-      return token
+      return token;
     },
     async session({ session, token }) {
       if (session.user) {
-        session.user.id = token.id as string
+        session.user.id = token.id as string;
+        session.user.isDemo = token.isDemo as boolean;
+        session.user.scenarioId = token.scenarioId as string;
       }
-      return session
+      return session;
     },
   },
-}
+
+  secret: process.env.NEXTAUTH_SECRET,
+};
+
+// Export the handlers and auth functions
+export const { handlers, auth, signIn, signOut } = NextAuth(authConfig);

@@ -92,79 +92,44 @@ export default function DemoReview() {
       </div>
 
       <div className="space-y-6">
-        <Card>
+        {/* Recap Card */}
+        <Card className="border-2">
           <CardHeader>
-            <CardTitle>Payment Summary</CardTitle>
+            <CardTitle>Payment Recap</CardTitle>
           </CardHeader>
           <CardContent className="space-y-4">
             <div className="space-y-3">
-              <div className="flex justify-between py-2">
-                <span className="text-muted-foreground">To:</span>
-                <span className="font-medium">{data.recipient.name}</span>
+              <div className="flex justify-between py-2 border-b">
+                <span className="text-muted-foreground">Recipient:</span>
+                <span className="font-medium text-right">
+                  {data.recipient.name || data.recipient.handle || data.recipient.identifier}
+                </span>
               </div>
-              <div className="flex justify-between py-2">
-                <span className="text-muted-foreground">Handle:</span>
-                <span className="font-medium">{data.recipient.handle}</span>
+              <div className="flex justify-between py-2 border-b">
+                <span className="text-muted-foreground">Amount:</span>
+                <span className="font-medium">${data.transaction.amount.toFixed(2)}</span>
               </div>
-              <div className="flex justify-between py-2">
-                <span className="text-muted-foreground">Platform:</span>
-                <span className="font-medium capitalize">{data.recipient.platform}</span>
-              </div>
-              {data.transaction.note && (
-                <div className="flex justify-between py-2">
-                  <span className="text-muted-foreground">Note:</span>
-                  <span className="font-medium text-right max-w-xs">{data.transaction.note}</span>
+              {data.insured && (
+                <div className="flex justify-between py-2 border-b text-primary">
+                  <span className="flex items-center gap-2">
+                    <Shield className="h-4 w-4" />
+                    Protection Fee:
+                  </span>
+                  <span className="font-medium">${insurancePremium.toFixed(2)}</span>
                 </div>
+              )}
+              <div className="flex justify-between py-3 border-t-2 text-xl font-bold">
+                <span>Total to send:</span>
+                <span>${total.toFixed(2)}</span>
+              </div>
+              {data.insured && (
+                <p className="text-sm text-muted-foreground pt-2">
+                  Your payment will be protected under these terms.
+                </p>
               )}
             </div>
           </CardContent>
         </Card>
-
-        <Card>
-          <CardHeader>
-            <CardTitle>Cost Breakdown</CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-3">
-            <div className="flex justify-between py-2">
-              <span className="text-muted-foreground">Payment Amount</span>
-              <span className="font-medium">${data.transaction.amount.toFixed(2)}</span>
-            </div>
-            <div className="flex justify-between py-2">
-              <span className="text-muted-foreground">Platform Fee</span>
-              <span className="font-medium">${platformFee.toFixed(2)}</span>
-            </div>
-            {data.insured && (
-              <div className="flex justify-between py-2 text-primary">
-                <span className="flex items-center gap-2">
-                  <Shield className="h-4 w-4" />
-                  TrustSend Insurance
-                </span>
-                <span className="font-medium">${insurancePremium.toFixed(2)}</span>
-              </div>
-            )}
-            <div className="flex justify-between py-3 border-t text-lg font-bold">
-              <span>Total</span>
-              <span>${total.toFixed(2)}</span>
-            </div>
-          </CardContent>
-        </Card>
-
-        {data.insured && (
-          <Card className="border-primary/50 bg-blue-50 dark:bg-blue-950/30">
-            <CardHeader>
-              <div className="flex items-center gap-2">
-                <Shield className="h-5 w-5 text-primary" />
-                <CardTitle className="text-base">Protected by TrustSend</CardTitle>
-              </div>
-            </CardHeader>
-            <CardContent>
-              <p className="text-sm text-muted-foreground">
-                This payment is covered up to ${data.risk.coverage.limit.toLocaleString()} for eligible fraud and scam
-                claims.
-              </p>
-            </CardContent>
-          </Card>
-        )}
 
         <Button onClick={handleSend} disabled={loading} className="w-full" size="lg">
           {loading ? (

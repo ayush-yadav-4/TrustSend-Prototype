@@ -1,20 +1,18 @@
-import { type NextRequest, NextResponse } from "next/server"
-import { evaluateRisk, type EvalInput } from "@/lib/risk-engine"
+import { NextResponse } from "next/server"
+import { evaluateRisk, type EvaluateInput } from "@/lib/risk-engine"
 
-export async function POST(request: NextRequest) {
+export async function POST(req: Request) {
   try {
-    const input: EvalInput = await request.json()
+    const body = (await req.json()) as EvaluateInput
 
-    // Validate input
-    if (!input.user || !input.recipient || !input.transaction) {
-      return NextResponse.json({ error: "Missing required fields" }, { status: 400 })
-    }
-
-    const result = evaluateRisk(input)
+    const result = evaluateRisk(body)
 
     return NextResponse.json(result)
-  } catch (error) {
-    console.error("[v0] Risk evaluation error:", error)
-    return NextResponse.json({ error: "Failed to evaluate risk" }, { status: 500 })
+  } catch (err) {
+    console.error("[risk/evaluate] error", err)
+    return NextResponse.json(
+      { success: false, error: "Risk evaluation failed" },
+      { status: 500 }
+    )
   }
 }

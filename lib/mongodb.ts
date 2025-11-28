@@ -1,13 +1,23 @@
-import { MongoClient } from "mongodb"
+import { MongoClient, MongoClientOptions } from "mongodb"
 
 if (!process.env.MONGODB_URI) {
   throw new Error('Invalid/Missing environment variable: "MONGODB_URI"')
 }
 
-const uri = process.env.MONGODB_URI
-const options = {}
+const uri = "mongodb+srv://Ayush-yadav:ayush04@cluster0.kfhbvrm.mongodb.net/Trustsend"
 
-let client
+// Connection options with timeout settings
+const options: MongoClientOptions = {
+  serverSelectionTimeoutMS: 10000, // 10 seconds instead of 30
+  socketTimeoutMS: 45000, // 45 seconds
+  connectTimeoutMS: 10000, // 10 seconds
+  maxPoolSize: 10,
+  minPoolSize: 1,
+  retryWrites: true,
+  retryReads: true,
+}
+
+let client: MongoClient | undefined
 let clientPromise: Promise<MongoClient>
 
 if (process.env.NODE_ENV === "development") {
@@ -19,13 +29,19 @@ if (process.env.NODE_ENV === "development") {
 
   if (!globalWithMongo._mongoClientPromise) {
     client = new MongoClient(uri, options)
-    globalWithMongo._mongoClientPromise = client.connect()
+    globalWithMongo._mongoClientPromise = client.connect().catch((error) => {
+      console.error("[MongoDB] Connection error:", error)
+      throw error
+    })
   }
   clientPromise = globalWithMongo._mongoClientPromise
 } else {
   // In production mode, it's best to not use a global variable.
   client = new MongoClient(uri, options)
-  clientPromise = client.connect()
+  clientPromise = client.connect().catch((error) => {
+    console.error("[MongoDB] Connection error:", error)
+    throw error
+  })
 }
 
 // Export a module-scoped MongoClient promise. By doing this in a
@@ -33,7 +49,14 @@ if (process.env.NODE_ENV === "development") {
 export default clientPromise
 
 export async function connectToDatabase() {
-  const client = await clientPromise
-  const db = client.db()
-  return { client, db }
+  try {
+    const client = await clientPromise
+    const db = client.db()
+    // Test the connection
+    await db.admin().ping()
+    return { client, db }
+  } catch (error) {
+    console.error("[MongoDB] Failed to connect to database:", error)
+    throw new Error("Failed to connect to MongoDB. Please check your MONGODB_URI and ensure MongoDB is running.")
+  }
 }

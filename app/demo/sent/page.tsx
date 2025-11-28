@@ -53,13 +53,27 @@ export default function DemoSent() {
     return null
   }
 
+  const insured = sessionStorage.getItem("demoInsured") === "true"
+
   return (
     <div className="container mx-auto px-4 py-12 max-w-2xl">
       <div className="text-center mb-8">
         <div className="inline-flex items-center justify-center w-16 h-16 rounded-full bg-green-100 dark:bg-green-900/30 mb-4">
           <CheckCircle className="h-10 w-10 text-green-600 dark:text-green-400" />
         </div>
-        <h1 className="text-3xl font-bold mb-2">Payment Sent Successfully!</h1>
+        <h1 className="text-3xl font-bold mb-2">Payment Sent ✅</h1>
+        <div className="mt-4 mb-2">
+          {insured ? (
+            <div className="inline-flex items-center gap-2 px-4 py-2 bg-blue-100 dark:bg-blue-900/30 text-blue-800 dark:text-blue-300 rounded-full border border-blue-300 dark:border-blue-700">
+              <Shield className="h-5 w-5" />
+              <span className="font-semibold">Insured by TrustSend</span>
+            </div>
+          ) : (
+            <div className="inline-flex items-center gap-2 px-4 py-2 bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-300 rounded-full border border-gray-300 dark:border-gray-700">
+              <span className="font-semibold">No protection chosen</span>
+            </div>
+          )}
+        </div>
         <p className="text-muted-foreground">Your demo payment has been processed</p>
       </div>
 
@@ -136,8 +150,8 @@ export default function DemoSent() {
             <RotateCcw className="mr-2 h-5 w-5" />
             Run Another Demo
           </Button>
-          <Button asChild className="flex-1" size="lg">
-            <Link href="/">Back to Home</Link>
+          <Button asChild variant="outline" className="flex-1" size="lg">
+            <Link href="/demo/risk">View Risk Report</Link>
           </Button>
         </div>
 

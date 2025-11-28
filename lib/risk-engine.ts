@@ -1,178 +1,389 @@
-// Risk Engine Logic for TrustSend Demo
+import {
+  SCORING_POINTS,
+  hasRiskyKeywords,
+  hasOffPlatformContact,
+  bandFromScore,
+  actionFromBand,
+  calculatePremium,
+  applyScenarioAging,
+  type RiskReason,
+  type HeuristicInput,
+  type HeuristicResult,
+  type RiskBand,
+  type RiskAction,
+} from "./risk-rules"
+import {
+  findAllMatchesByIdentifier,
+  parseReasons,
+  type ScenarioData,
+} from "./scenario-service"
 
-export interface UserProfile {
-  id: string
-  largestTypical: number
-}
+// ============================================
+// HEURISTIC SCORING ENGINE
+// ============================================
 
-export interface Recipient {
-  handle: string
-  email: string
-  phone: string
-  accountAgeDays: number
-  verified: boolean
-}
+export function runHeuristics(input: HeuristicInput): HeuristicResult {
+  let score = 0
+  const reasons: RiskReason[] = []
 
-export interface Transaction {
-  amount: number
-  type: "friends" | "goods"
-  note: string
-  isRepeatWithin24h: boolean
-  platform: string
-}
+  const add = (code: string, label: string, points: number) => {
+    if (points === 0) return
+    score += points
+    reasons.push({ code, label, points })
+  }
 
-export interface EvalInput {
-  user: UserProfile
-  recipient: Recipient
-  transaction: Transaction
-}
+  const note = (input.note || "").toLowerCase()
+  const amount = input.amount ?? 0
 
-export interface Reason {
-  code: string
-  label: string
-  points: number
-}
-
-export interface Premium {
-  base: number
-  multiplier: number
-  final: number
-}
-
-export interface Coverage {
-  summary: string
-  limit: number
-  deductible: number
-}
-
-export interface EvalOutput {
-  riskFactor: number
-  band: "LOW" | "MEDIUM" | "HIGH"
-  reasons: Reason[]
-  premium: Premium
-  coverage: Coverage
-  txId: string
-}
-
-// Mock bad actor list
-const mockBadActors = new Set(["@scammer123", "fraud@example.com", "+1-555-0199", "@suspicious", "badactor@test.com"])
-
-// Risky keywords for note analysis
-const riskyKeywords = [
-  "deposit",
-  "down payment",
-  "tickets",
-  "crypto",
-  "gift card",
-  "urgent",
-  "wire",
-  "refund",
-  "escrow",
-  "rent",
-  "verification code",
-  "sweepstakes",
-  "raffle",
-  "puppy",
-  "shipping",
-  "whatsapp",
-  "telegram",
-  "cashout",
-]
-
-function roundCurrency(amount: number): number {
-  return Math.round(amount * 100) / 100
-}
-
-function generateTxId(): string {
-  return `tx_${Math.random().toString(36).substr(2, 9)}`
-}
-
-export function evaluateRisk(input: EvalInput): EvalOutput {
-  let points = 0
-  const reasons: Reason[] = []
-
-  const add = (p: number, code: string, label: string) => {
-    if (p > 0) {
-      points += p
-      reasons.push({ code, label, points: p })
+  // 📌 1. Recipient Freshness & Verification
+  if (input.account_age_days !== undefined) {
+    if (input.account_age_days < 7) {
+      add("RECIPIENT_AGE_LT_7", "Recipient account <7 days", SCORING_POINTS.RECIPIENT_AGE_LT_7)
+    } else if (input.account_age_days < 30) {
+      add("RECIPIENT_AGE_LT_30", "Recipient account 7–30 days", SCORING_POINTS.RECIPIENT_AGE_LT_30)
     }
   }
 
-  // R1: Recipient Freshness & Verification (max +35)
-  if (input.recipient.accountAgeDays < 7) {
-    add(25, "AGE_LT_7", "Recipient account < 7 days old")
-  } else if (input.recipient.accountAgeDays < 30) {
-    add(15, "AGE_LT_30", "Recipient account 7-30 days old")
+  if (input.recipient_verified === false) {
+    add("RECIPIENT_UNVERIFIED", "Recipient unverified", SCORING_POINTS.RECIPIENT_UNVERIFIED)
   }
 
-  if (!input.recipient.verified) {
-    add(10, "UNVERIFIED", "Recipient not verified")
+  if (input.prior_relationship === false) {
+    add("NO_RELATIONSHIP", "No prior history with recipient", SCORING_POINTS.NO_RELATIONSHIP)
   }
 
-  // R2: Amount & Context vs. Declared Profile (max +30)
-  if (input.transaction.amount > input.user.largestTypical) {
-    add(15, "AMOUNT_ABOVE_PROFILE", "Amount exceeds typical payment")
+  // 📌 2. Amount vs Historical Behavior
+  if (input.actor_median_amount && amount > 0) {
+    if (amount > input.actor_median_amount * 3) {
+      add("AMOUNT_3X_MEDIAN", "Amount >3× user median", SCORING_POINTS.AMOUNT_3X_MEDIAN)
+    } else if (amount > input.actor_median_amount * 2) {
+      add("AMOUNT_2X_MEDIAN", "Amount >2× user median", SCORING_POINTS.AMOUNT_2X_MEDIAN)
+    }
   }
 
-  const highFriends = input.transaction.type === "friends" && input.transaction.amount > 300
-  const highGoods = input.transaction.type === "goods" && input.transaction.amount > 500
-
-  if (highFriends || highGoods) {
-    add(10, "AMOUNT_THRESHOLD", "High amount for transaction type")
+  // 📌 5A. Cross-Field: Risky note + new recipient
+  const hasRisky = hasRiskyKeywords(note)
+  if (hasRisky && input.account_age_days !== undefined && input.account_age_days < 7) {
+    add("RISKY_NOTE_NEW_RECIPIENT", "Risky note + new recipient", SCORING_POINTS.RISKY_NOTE_NEW_RECIPIENT)
   }
 
-  if (input.transaction.type === "goods" && input.recipient.accountAgeDays < 30) {
-    add(5, "NEW_GOODS", "Goods payment to new recipient")
+  // 📌 5B. Cross-Field: Unverified + fan_in spike
+  if (input.recipient_verified === false && (input.fan_in_24h ?? 0) >= 10) {
+    add("UNVERIFIED_FAN_IN_SPIKE", "Unverified + high inbound activity", SCORING_POINTS.UNVERIFIED_FAN_IN_SPIKE)
   }
 
-  // R3: Notes & Off-Platform Signals (max +25)
-  const note = (input.transaction.note || "").toLowerCase()
-
-  if (riskyKeywords.some((keyword) => note.includes(keyword))) {
-    add(15, "KEYWORDS", "Risky keywords detected in note")
+  // 📌 5C. Cross-Field: Off-platform contact + high amount
+  const hasOffPlatform = hasOffPlatformContact(note)
+  if (hasOffPlatform && amount > 300) {
+    add("OFF_PLATFORM_HIGH_AMOUNT", "Off-platform contact + high amount", SCORING_POINTS.OFF_PLATFORM_HIGH_AMOUNT)
   }
 
-  const hasContact = /https?:\/\/|@|\d{3}[- .]?\d{3}[- .]?\d{4}/.test(note)
-  if (hasContact) {
-    add(10, "OFFPLATFORM", "Contact info or URL in note")
+  // 📌 6. Device Trust Scoring
+  const ipRep = (input.device_ip_reputation || "").toLowerCase()
+  if (ipRep === "proxy" || ipRep === "hosting" || ipRep === "vpn" || ipRep === "datacenter" || ipRep === "tor") {
+    add("DEVICE_IP_RISKY", "VPN/Proxy/Datacenter IP", SCORING_POINTS.DEVICE_IP_RISKY)
   }
 
-  // R4: Reputation & Repeat Pattern (max +20)
-  if (
-    mockBadActors.has(input.recipient.handle) ||
-    mockBadActors.has(input.recipient.email) ||
-    mockBadActors.has(input.recipient.phone)
-  ) {
-    add(20, "BADLIST", "Recipient on watchlist")
+  if (input.device_jailbroken === true) {
+    add("DEVICE_JAILBROKEN", "Jailbroken/rooted device", SCORING_POINTS.DEVICE_JAILBROKEN)
   }
 
-  if (input.transaction.isRepeatWithin24h) {
-    add(10, "REPEAT", "Repeat payment within 24 hours")
+  if (input.device_new === true) {
+    add("DEVICE_NEW", "New device for this user", SCORING_POINTS.DEVICE_NEW)
   }
 
-  // Calculate final risk factor
-  const riskFactor = Math.min(100, points)
-  const band: "LOW" | "MEDIUM" | "HIGH" = riskFactor >= 60 ? "HIGH" : riskFactor >= 25 ? "MEDIUM" : "LOW"
+  if (input.device_sim_swap === true) {
+    add("DEVICE_SIM_SWAP", "Recent SIM swap detected", SCORING_POINTS.DEVICE_SIM_SWAP)
+  }
 
-  // Calculate premium
-  const base = Math.max(0.25, Math.min(7, input.transaction.amount * 0.008))
-  const mult = band === "HIGH" ? 2.0 : band === "MEDIUM" ? 1.5 : 1.0
-  const final = roundCurrency(base * mult)
+  // 📌 8. Keywords in Note
+  if (hasRisky) {
+    add("NOTE_RISKY_KEYWORDS", "Risky keywords in note", SCORING_POINTS.NOTE_RISKY_KEYWORDS)
+  }
+
+  // 📌 9. Off-Platform Contact Detection
+  if (hasOffPlatform) {
+    add("OFF_PLATFORM_CONTACT", "Off-platform contact info in note", SCORING_POINTS.OFF_PLATFORM_CONTACT)
+  }
+
+  // 📌 7. Known Recipient Dampener
+  if (input.prior_relationship === true) {
+    const discount = SCORING_POINTS.PRIOR_RELATIONSHIP_DISCOUNT
+    score = Math.max(0, score + discount) // discount is negative
+    reasons.push({ code: "PRIOR_RELATIONSHIP_DISCOUNT", label: "Known recipient discount", points: discount })
+  }
+
+  // Baseline if no other factors triggered
+  if (reasons.length === 0 || (reasons.length === 1 && reasons[0].code === "PRIOR_RELATIONSHIP_DISCOUNT")) {
+    add("BASELINE_CHECK", "Baseline screening", SCORING_POINTS.BASELINE_CHECK)
+  }
+
+  return { score: Math.max(0, Math.min(100, score)), reasons }
+}
+
+// ============================================
+// SCENARIO SELECTION
+// ============================================
+
+export function selectBestScenario(matches: ScenarioData[]): ScenarioData | null {
+  if (!matches.length) return null
+
+  const bandRank = { CRITICAL: 4, HIGH: 3, MEDIUM: 2, LOW: 1 } as const
+
+  return matches
+    .slice()
+    .sort((a, b) => {
+      // Primary: highest risk band
+      const rankDiff = (bandRank[b.band] || 0) - (bandRank[a.band] || 0)
+      if (rankDiff !== 0) return rankDiff
+
+      // Secondary: most recent
+      const timeA = new Date(a.created_at || 0).getTime()
+      const timeB = new Date(b.created_at || 0).getTime()
+      if (timeB !== timeA) return timeB - timeA
+
+      // Tertiary: highest score
+      return (b.score || 0) - (a.score || 0)
+    })[0]
+}
+
+// ============================================
+// BLENDING ENGINE
+// ============================================
+
+export interface BlendInput {
+  scenario: ScenarioData
+  userInput: HeuristicInput
+  scenarioWeight?: number // default 0.7
+}
+
+export interface BlendResult {
+  score: number
+  band: RiskBand
+  action: RiskAction
+  reasons: RiskReason[]
+  premium_percent: number | null
+  premium_amount: number | null
+}
+
+export function blendScenario(input: BlendInput): BlendResult {
+  const { scenario, userInput, scenarioWeight = 0.7 } = input
+
+  // 📌 4. Apply scenario aging
+  const agedScenarioScore = applyScenarioAging(scenario.score, scenario.created_at)
+
+  // Build heuristic input from scenario + user overrides
+  const heuristicInput: HeuristicInput = {
+    note: userInput.note ?? scenario.note,
+    amount: userInput.amount ?? scenario.amount,
+    platform: userInput.platform ?? scenario.platform,
+    txType: userInput.txType ?? scenario.transaction_type,
+    account_age_days: scenario.account_age_days,
+    recipient_verified: scenario.recipient_verified,
+    prior_relationship: scenario.prior_relationship,
+    actor_median_amount: scenario.actor_median_amount,
+    fan_in_24h: scenario.fan_in_24h,
+    device_ip_reputation: scenario.device_ip_reputation,
+    device_jailbroken: scenario.device_jailbroken,
+    device_new: scenario.device_new,
+    device_sim_swap: scenario.device_sim_swap,
+  }
+
+  // Run heuristics
+  const heuristic = runHeuristics(heuristicInput)
+
+  // 📌 3. Platform mismatch penalty
+  if (userInput.platform && scenario.platform && userInput.platform !== scenario.platform) {
+    heuristic.score += SCORING_POINTS.PLATFORM_MISMATCH
+    heuristic.reasons.push({
+      code: "PLATFORM_MISMATCH",
+      label: "Platform mismatch with known scenario",
+      points: SCORING_POINTS.PLATFORM_MISMATCH,
+    })
+  }
+
+  // Blend scores
+  const w = Math.max(0, Math.min(1, scenarioWeight))
+  const blendedScore = Math.round(w * agedScenarioScore + (1 - w) * heuristic.score)
+  const clampedScore = Math.max(0, Math.min(100, blendedScore))
+
+  const band = bandFromScore(clampedScore)
+  const action = actionFromBand(band)
+
+  // Merge reasons (scenario + heuristic, dedup by code)
+  const scenarioReasons = parseReasons(scenario)
+  const mergedMap = new Map<string, RiskReason>()
+
+  for (const r of scenarioReasons) {
+    mergedMap.set(r.code, { code: r.code, label: r.label, points: r.points ?? 0 })
+  }
+  for (const r of heuristic.reasons) {
+    if (!mergedMap.has(r.code)) {
+      mergedMap.set(r.code, r)
+    }
+  }
+
+  // 📌 11. Premium calculation
+  const { premium_percent, premium_amount } = calculatePremium(
+    band,
+    userInput.amount ?? scenario.amount,
+    scenario.premium_percent,
+    scenario.premium_amount
+  )
 
   return {
-    riskFactor,
+    score: clampedScore,
     band,
-    reasons,
-    premium: {
-      base: roundCurrency(base),
-      multiplier: mult,
-      final,
+    action,
+    reasons: Array.from(mergedMap.values()),
+    premium_percent,
+    premium_amount,
+  }
+}
+
+// ============================================
+// MAIN EVALUATION FUNCTION
+// ============================================
+
+export interface EvaluateInput {
+  recipientHandle?: string
+  recipientEmail?: string
+  recipientPhone?: string
+  amount?: number
+  note?: string
+  platform?: string
+  txType?: "friends" | "goods"
+  userId?: string
+  blendWithScenario?: boolean
+}
+
+export interface EvaluateResult {
+  success: boolean
+  source: "scenario" | "scenario_blended" | "heuristic"
+  risk: {
+    txId: string
+    score: number
+    band: RiskBand
+    action: RiskAction
+    premium_percent: number | null
+    premium_amount: number | null
+    reasons: RiskReason[]
+    platform?: string
+    amount?: number
+    matchedScenarioId: string | null
+    blended: boolean
+  }
+}
+
+export function evaluateRisk(input: EvaluateInput): EvaluateResult {
+  const txId = `tx_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`
+
+  // Try to find matching scenarios
+  const identifier = input.recipientHandle || input.recipientEmail || input.recipientPhone
+  const matches = identifier ? findAllMatchesByIdentifier(identifier) : []
+  const scenario = selectBestScenario(matches)
+
+  // If scenario found
+  if (scenario) {
+    // Check if we need blending (user input differs from scenario)
+    const differs =
+      (input.platform && input.platform !== scenario.platform) ||
+      (typeof input.amount === "number" && input.amount !== scenario.amount) ||
+      (input.note && input.note !== scenario.note) ||
+      (input.txType && input.txType !== scenario.transaction_type)
+
+    // 📌 Blending mode
+    if (input.blendWithScenario || differs) {
+      const blended = blendScenario({
+        scenario,
+        userInput: {
+          note: input.note,
+          amount: input.amount,
+          platform: input.platform,
+          txType: input.txType,
+        },
+      })
+
+      return {
+        success: true,
+        source: "scenario_blended",
+        risk: {
+          txId,
+          score: blended.score,
+          band: blended.band,
+          action: blended.action,
+          premium_percent: blended.premium_percent,
+          premium_amount: blended.premium_amount,
+          reasons: blended.reasons,
+          platform: input.platform || scenario.platform,
+          amount: input.amount ?? scenario.amount,
+          matchedScenarioId: scenario.scenario_id,
+          blended: true,
+        },
+      }
+    }
+
+    // Pure scenario match (with aging applied)
+    const agedScore = applyScenarioAging(scenario.score, scenario.created_at)
+    const band = bandFromScore(agedScore)
+    const action = actionFromBand(band)
+    const reasons = parseReasons(scenario)
+
+    const { premium_percent, premium_amount } = calculatePremium(
+      band,
+      input.amount ?? scenario.amount,
+      scenario.premium_percent,
+      scenario.premium_amount
+    )
+
+    return {
+      success: true,
+      source: "scenario",
+      risk: {
+        txId,
+        score: agedScore,
+        band,
+        action,
+        premium_percent,
+        premium_amount,
+        reasons,
+        platform: input.platform || scenario.platform,
+        amount: input.amount ?? scenario.amount,
+        matchedScenarioId: scenario.scenario_id,
+        blended: false,
+      },
+    }
+  }
+
+  // No scenario match → pure heuristic fallback
+  const heuristicInput: HeuristicInput = {
+    note: input.note,
+    amount: input.amount,
+    platform: input.platform,
+    txType: input.txType,
+  }
+
+  const heuristic = runHeuristics(heuristicInput)
+  const band = bandFromScore(heuristic.score)
+  const action = actionFromBand(band)
+
+  const { premium_percent, premium_amount } = calculatePremium(band, input.amount)
+
+  return {
+    success: true,
+    source: "heuristic",
+    risk: {
+      txId,
+      score: heuristic.score,
+      band,
+      action,
+      premium_percent,
+      premium_amount,
+      reasons: heuristic.reasons,
+      platform: input.platform,
+      amount: input.amount,
+      matchedScenarioId: null,
+      blended: false,
     },
-    coverage: {
-      summary: "Covers authorized payments lost due to fraud/scam or nondelivery of goods/services.",
-      limit: 1000,
-      deductible: 0,
-    },
-    txId: generateTxId(),
   }
 }

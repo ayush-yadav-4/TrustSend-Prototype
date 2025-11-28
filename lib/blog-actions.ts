@@ -15,7 +15,22 @@ export async function getBlogs() {
   }
 }
 
-export async function createBlog(blogData) {
+interface BlogData {
+  title: string
+  content: string
+  author?: string
+  slug?: string
+  published?: boolean
+  [key: string]: unknown
+}
+
+interface CreateBlogResult {
+  success: boolean
+  id?: ObjectId
+  error?: string
+}
+
+export async function createBlog(blogData: BlogData): Promise<CreateBlogResult> {
   try {
     const { db } = await connectToDatabase()
 

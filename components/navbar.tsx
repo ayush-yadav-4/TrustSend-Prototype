@@ -1,189 +1,136 @@
 "use client"
 
-import { useState } from "react"
 import Link from "next/link"
 import Image from "next/image"
-import { usePathname } from "next/navigation"
+import { useTheme } from "next-themes"
+import { useAuth } from "@/components/providers/auth-provider"
 import { Button } from "@/components/ui/button"
-import { ModeToggle } from "@/components/mode-toggle"
-import { Menu, X } from "lucide-react"
-import type { Session } from "next-auth"
+import { Moon, Sun, LogOut, User } from "lucide-react"
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
-import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
 
-interface NavbarProps {
-  session: Session | null
-}
-
-export default function Navbar({ session }: NavbarProps) {
-  const [isMenuOpen, setIsMenuOpen] = useState(false)
-  const pathname = usePathname()
-
-  const toggleMenu = () => {
-    setIsMenuOpen(!isMenuOpen)
-  }
-
-  const navLinks = [
-    { name: "Home", path: "/" },
-    { name: "About Us", path: "/about" },
-    { name: "Partnership", path: "/partnership" },
-    { name: "P2P Platform", path: "/p2p-platform" },
-    { name: "Blogs", path: "/blogs" },
-    { name: "Pricing", path: "/pricing" },
-    { name: "Demo", path: "/demo" }, // Added Demo link to navigation
-  ]
-
-  // Don't show navbar on admin pages
-  if (pathname?.startsWith("/admin")) {
-    return null
-  }
+export default function Navbar() {
+  const { theme, setTheme } = useTheme()
+  const { user, status, logout } = useAuth()
 
   return (
-    <nav className="bg-white dark:bg-gray-900 sticky top-0 z-50 shadow-sm">
-      <div className="container mx-auto px-4">
-        <div className="flex justify-between items-center h-16">
-          <div className="flex items-center">
-            <Link href="/" className="flex items-center">
-              <Image
-                src="/TrustSend-logo.svg"
-                alt="TrustSend Logo"
-                width={100}
-                height={100}
-                className="h-14 w-auto"
-                // priority
-              />
-            </Link>
-          </div>
+    <header className={`sticky top-0 z-50 border-b ${
+      theme === "dark" 
+        ? "bg-slate-900/95 border-slate-800 backdrop-blur" 
+        : "bg-white/95 border-slate-200 backdrop-blur"
+    }`}>
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+        <div className="flex items-center justify-between h-16">
+          {/* Logo */}
+          <Link href="/" className="flex items-center gap-2">
+            <Image
+              src="/TrustSend-icon-nobg.png"
+              alt="TrustSend"
+              width={32}
+              height={32}
+            />
+            <span className={`font-bold text-xl ${
+              theme === "dark" ? "text-white" : "text-slate-900"
+            }`}>
+              TrustSend
+            </span>
+          </Link>
 
-          {/* Desktop Navigation */}
-          <div className="hidden md:flex items-center space-x-4">
-            <div className="flex space-x-4">
-              {navLinks.map((link) => (
-                <Link
-                  key={link.path}
-                  href={link.path}
-                  className={`text-gray-700 dark:text-gray-200 hover:text-primary dark:hover:text-primary px-3 py-2 rounded-md text-sm font-medium ${
-                    pathname === link.path ? "text-primary dark:text-primary font-semibold" : ""
-                  }`}
-                >
-                  {link.name}
-                </Link>
-              ))}
-            </div>
-            <div className="flex items-center space-x-2">
-              <ModeToggle />
-              {session ? (
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <Button variant="ghost" className="relative h-8 w-8 rounded-full">
-                      <Avatar className="h-8 w-8">
-                        <AvatarImage src={session.user?.image || ""} alt={session.user?.name || "User"} />
-                        <AvatarFallback>{session.user?.name?.charAt(0) || "U"}</AvatarFallback>
-                      </Avatar>
-                    </Button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent className="w-56" align="end" forceMount>
-                    <DropdownMenuLabel className="font-normal">
-                      <div className="flex flex-col space-y-1">
-                        <p className="text-sm font-medium leading-none">{session.user?.name}</p>
-                        <p className="text-xs leading-none text-muted-foreground">{session.user?.email}</p>
-                      </div>
-                    </DropdownMenuLabel>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem asChild>
-                      <Link href="/profile">Profile</Link>
-                    </DropdownMenuItem>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem asChild>
-                      <Link href="/api/auth/signout">Log out</Link>
-                    </DropdownMenuItem>
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              ) : (
-                <div className="flex space-x-2">
-                  <Button asChild variant="outline" size="sm">
-                    <Link href="/auth/signin">Sign In</Link>
-                  </Button>
-                  <Button asChild variant="default" size="sm">
-                    <Link href="/auth/signup">Sign Up</Link>
-                  </Button>
-                </div>
-              )}
-            </div>
-          </div>
-
-          {/* Mobile Navigation Button */}
-          <div className="md:hidden flex items-center space-x-2">
-            <ModeToggle />
-            <button
-              onClick={toggleMenu}
-              className="inline-flex items-center justify-center p-2 rounded-md text-gray-700 dark:text-gray-200 hover:text-primary dark:hover:text-primary focus:outline-none"
+          {/* Nav Links */}
+          <nav className="hidden md:flex items-center gap-6">
+            <Link 
+              href="/about" 
+              className={`text-sm ${
+                theme === "dark" ? "text-slate-300 hover:text-white" : "text-slate-600 hover:text-slate-900"
+              }`}
             >
-              {isMenuOpen ? <X className="h-6 w-6" /> : <Menu className="h-6 w-6" />}
-            </button>
-          </div>
-        </div>
-      </div>
+              About
+            </Link>
+            <Link 
+              href="/pricing" 
+              className={`text-sm ${
+                theme === "dark" ? "text-slate-300 hover:text-white" : "text-slate-600 hover:text-slate-900"
+              }`}
+            >
+              Pricing
+            </Link>
+            <Link 
+              href="/blogs" 
+              className={`text-sm ${
+                theme === "dark" ? "text-slate-300 hover:text-white" : "text-slate-600 hover:text-slate-900"
+              }`}
+            >
+              Blog
+            </Link>
+            <Link 
+              href="/demo" 
+              className={`text-sm ${
+                theme === "dark" ? "text-slate-300 hover:text-white" : "text-slate-600 hover:text-slate-900"
+              }`}
+            >
+              Demo
+            </Link>
+          </nav>
 
-      {/* Mobile Navigation Menu */}
-      {isMenuOpen && (
-        <div className="md:hidden bg-white dark:bg-gray-900 shadow-lg">
-          <div className="px-2 pt-2 pb-3 space-y-1 sm:px-3">
-            {navLinks.map((link) => (
-              <Link
-                key={link.path}
-                href={link.path}
-                className={`block px-3 py-2 rounded-md text-base font-medium ${
-                  pathname === link.path
-                    ? "text-primary dark:text-primary font-semibold"
-                    : "text-gray-700 dark:text-gray-200 hover:text-primary dark:hover:text-primary"
-                }`}
-                onClick={toggleMenu}
-              >
-                {link.name}
-              </Link>
-            ))}
-            {session ? (
-              <>
-                <Link
-                  href="/profile"
-                  className="block px-3 py-2 rounded-md text-base font-medium text-gray-700 dark:text-gray-200 hover:text-primary dark:hover:text-primary"
-                  onClick={toggleMenu}
-                >
-                  Profile
-                </Link>
-                <Link
-                  href="/api/auth/signout"
-                  className="block px-3 py-2 rounded-md text-base font-medium text-gray-700 dark:text-gray-200 hover:text-primary dark:hover:text-primary"
-                  onClick={toggleMenu}
-                >
-                  Log out
-                </Link>
-              </>
+          {/* Right Side */}
+          <div className="flex items-center gap-3">
+            {/* Theme Toggle */}
+            <Button
+              variant="ghost"
+              size="icon"
+              onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
+              className={theme === "dark" ? "text-slate-300 hover:text-white" : ""}
+            >
+              {theme === "dark" ? <Sun className="h-5 w-5" /> : <Moon className="h-5 w-5" />}
+            </Button>
+
+            {/* Auth Buttons */}
+            {status === "loading" ? (
+              <div className="w-20 h-9 animate-pulse rounded bg-slate-200 dark:bg-slate-700" />
+            ) : user ? (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button variant="ghost" className="flex items-center gap-2">
+                    <User className="h-4 w-4" />
+                    <span className="hidden sm:inline">{user.name || user.username}</span>
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className={
+                  theme === "dark" ? "bg-slate-800 border-slate-700" : ""
+                }>
+                  <DropdownMenuItem className="flex flex-col items-start">
+                    <span className="font-medium">{user.name || user.username}</span>
+                    <span className="text-xs text-slate-400">{user.email}</span>
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem asChild>
+                    <Link href="/demo">Demo</Link>
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem onClick={logout} className="text-red-500">
+                    <LogOut className="mr-2 h-4 w-4" />
+                    Sign Out
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
             ) : (
-              <div className="flex flex-col space-y-2 p-3">
-                <Button asChild variant="outline">
-                  <Link href="/auth/signin" onClick={toggleMenu}>
-                    Sign In
-                  </Link>
+              <div className="flex items-center gap-2">
+                <Button variant="ghost" asChild>
+                  <Link href="/auth/signin">Sign In</Link>
                 </Button>
-                <Button asChild>
-                  <Link href="/auth/signup" onClick={toggleMenu}>
-                    Sign Up
-                  </Link>
+                <Button asChild className="bg-blue-600 hover:bg-blue-700">
+                  <Link href="/auth/signup">Sign Up</Link>
                 </Button>
               </div>
             )}
           </div>
         </div>
-      )}
-    </nav>
+      </div>
+    </header>
   )
 }
